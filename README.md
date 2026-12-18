@@ -66,7 +66,10 @@ OAICLI document
 ```
 
 The commands take no arguments or options. Each one sends the C# files it finds from the current
-directory: `test` everything below the solution, `document` everything below the project. Extra
+directory: `test` everything below the solution, `document` everything below the project. The
+search for the solution and project stops at the repository root (the first folder holding `.git`),
+and `test` refuses a solution that does not list the project, so a workspace solution above the
+repository never sends unrelated code or gets a test project added to it. Extra
 context files (`--context`), a file path, and accepting edits without a preview (`--force`) are not
 supported yet; passing any of them is an error rather than being silently ignored.
 

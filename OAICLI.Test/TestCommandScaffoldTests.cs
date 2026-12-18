@@ -348,10 +348,12 @@ public sealed class TestCommandScaffoldTests
 	/// </summary>
 	/// <param name="projectContent">The project file's content.</param>
 	/// <param name="solutionFileName">The solution's file name, <c>Sample.sln</c> unless given.</param>
-	/// <param name="solutionContent">The solution's content, an empty <c>.sln</c> unless given.</param>
+	/// <param name="solutionContent">The solution's content, unless given a <c>.sln</c> that lists
+	/// only the project.</param>
 	/// <param name="projectName">The project's name, <c>Sample</c> unless given.</param>
-	private void WriteSolution(string projectContent, string solutionFileName = "Sample.sln", string solutionContent = "Microsoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n", string projectName = "Sample")
+	private void WriteSolution(string projectContent, string solutionFileName = "Sample.sln", string? solutionContent = null, string projectName = "Sample")
 	{
+		solutionContent ??= $"Microsoft Visual Studio Solution File, Format Version 12.00\nProject(\"{{9A19103F-16F7-4668-BE54-9A1E7A4F7556}}\") = \"{projectName}\", \"{projectName}\\{projectName}.csproj\", \"{{11111111-1111-1111-1111-111111111111}}\"\nEndProject\nGlobal\nEndGlobal\n";
 		File.WriteAllText(Path.Combine(solutionDirectory, solutionFileName), solutionContent);
 		string projectDirectory = Path.Combine(solutionDirectory, projectName);
 		_ = Directory.CreateDirectory(projectDirectory);

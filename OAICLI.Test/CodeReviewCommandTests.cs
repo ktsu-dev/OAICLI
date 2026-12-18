@@ -544,6 +544,13 @@ public sealed class CodeReviewCommandTests
 	/// A solution with two projects: the ordinary case, and the one the old insertion could not
 	/// survive. CRLF throughout, as a solution file written by Visual Studio is.
 	/// </summary>
+	/// <summary>
+	/// <see cref="TwoProjectSolution"/> with its first project being <c>Sample</c>, the project the
+	/// end-to-end <see cref="TestCommand"/> tests run against, since <c>test</c> refuses a solution
+	/// that does not list the project.
+	/// </summary>
+	private static readonly string SampleAndLibSolution = TwoProjectSolution.Replace("\"App\", \"App\\App.csproj\"", "\"Sample\", \"Sample\\Sample.csproj\"", StringComparison.Ordinal);
+
 	private const string TwoProjectSolution =
 		"Microsoft Visual Studio Solution File, Format Version 12.00\r\n" +
 		"Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"App\", \"App\\App.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\r\n" +
@@ -666,7 +673,7 @@ public sealed class CodeReviewCommandTests
 	{
 		// Arrange
 		string solutionPath = Path.Combine(workingDirectory, "Sample.sln");
-		File.WriteAllText(solutionPath, TwoProjectSolution);
+		File.WriteAllText(solutionPath, SampleAndLibSolution);
 		string projectDirectory = Path.Combine(workingDirectory, "Sample");
 		_ = Directory.CreateDirectory(projectDirectory);
 		File.WriteAllText(Path.Combine(projectDirectory, "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\r\n");
@@ -699,7 +706,7 @@ public sealed class CodeReviewCommandTests
 	public void TestCommandTaskRequestSendsTheTestInstructions()
 	{
 		// Arrange
-		File.WriteAllText(Path.Combine(workingDirectory, "Sample.sln"), TwoProjectSolution);
+		File.WriteAllText(Path.Combine(workingDirectory, "Sample.sln"), SampleAndLibSolution);
 		string projectDirectory = Path.Combine(workingDirectory, "Sample");
 		_ = Directory.CreateDirectory(projectDirectory);
 		File.WriteAllText(Path.Combine(projectDirectory, "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\r\n");
@@ -1035,5 +1042,122 @@ public sealed class CodeReviewCommandTests
 		}
 
 		return count;
+	}
+	/// <summary>
+	/// Lays out the workspace from ktsu-dev/OAICLI#108: an aggregate <c>All.sln</c> that lists nothing,
+	/// a repository <c>Foo</c> with no solution of its own, and an unrelated repository beside it.
+	/// </summary>
+	/// <returns>The <c>Foo</c> directory and the workspace solution's path.</returns>
+	private (string FooDirectory, string WorkspaceSolution) WriteWorkspaceAboveARepository()
+	{
+		string workspaceSolution = Path.Combine(workingDirectory, "All.sln");
+		File.WriteAllText(workspaceSolution, "Microsoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n");
+		string fooDirectory = Path.Combine(workingDirectory, "Foo");
+		_ = Directory.CreateDirectory(fooDirectory);
+		File.WriteAllText(Path.Combine(fooDirectory, "Foo.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+		File.WriteAllText(Path.Combine(fooDirectory, "Foo.cs"), "namespace Foo;\n");
+		string otherRepository = Path.Combine(workingDirectory, "OtherRepo");
+		_ = Directory.CreateDirectory(otherRepository);
+		File.WriteAllText(Path.Combine(otherRepository, "Secret.cs"), "namespace Other;\n");
+		return (fooDirectory, workspaceSolution);
+	}
+
+	/// <summary>
+	/// A workspace solution above a project it does not list must not make <c>oai test</c> gather the
+	/// unrelated code beside the project, or add a test project to that solution.
+	/// </summary>
+	[TestMethod]
+	public void TestCommandRefusesAWorkspaceSolutionThatDoesNotListTheProject()
+	{
+		(string fooDirectory, string workspaceSolution) = WriteWorkspaceAboveARepository();
+		string solutionBefore = File.ReadAllText(workspaceSolution);
+
+		string originalDirectory = Directory.GetCurrentDirectory();
+		InvalidOperationException requestRefusal;
+		try
+		{
+			Directory.SetCurrentDirectory(fooDirectory);
+			requestRefusal = Assert.ThrowsExactly<InvalidOperationException>(() => new TestCommand().TaskRequest);
+		}
+		finally
+		{
+			Directory.SetCurrentDirectory(originalDirectory);
+		}
+
+		InvalidOperationException scaffoldRefusal = Assert.ThrowsExactly<InvalidOperationException>(() => TestCommand.ScaffoldTestProject(fooDirectory));
+
+		Assert.AreEqual("Foo is not in All.sln.", requestRefusal.Message);
+		Assert.AreEqual("Foo is not in All.sln.", scaffoldRefusal.Message);
+		Assert.AreEqual(solutionBefore, File.ReadAllText(workspaceSolution), "The workspace solution must be left untouched.");
+		Assert.IsFalse(Directory.Exists(Path.Combine(workingDirectory, "Foo.Test")), "No test project may be written outside the repository.");
+	}
+
+	/// <summary>
+	/// The upward searches stop at the repository root, so a solution or project in the workspace
+	/// above it is never found.
+	/// </summary>
+	[TestMethod]
+	public void FindSolutionAndProjectAboveStopAtTheRepositoryRoot()
+	{
+		(string fooDirectory, _) = WriteWorkspaceAboveARepository();
+		File.Delete(Path.Combine(fooDirectory, "Foo.csproj"));
+		File.WriteAllText(Path.Combine(workingDirectory, "Workspace.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+		_ = Directory.CreateDirectory(Path.Combine(fooDirectory, ".git"));
+		string nested = Path.Combine(fooDirectory, "src");
+		_ = Directory.CreateDirectory(nested);
+
+		Assert.AreEqual(string.Empty, CodeReviewCommand.FindSolutionAbove(nested));
+		Assert.AreEqual(string.Empty, CodeReviewCommand.FindCSProjAbove(nested));
+	}
+
+	/// <summary>
+	/// A worktree or submodule marks its root with a <c>.git</c> file, which bounds the search too.
+	/// </summary>
+	[TestMethod]
+	public void FindSolutionAboveStopsAtAGitFile()
+	{
+		(string fooDirectory, _) = WriteWorkspaceAboveARepository();
+		File.WriteAllText(Path.Combine(fooDirectory, ".git"), "gitdir: ../.git/worktrees/Foo\n");
+
+		Assert.AreEqual(string.Empty, CodeReviewCommand.FindSolutionAbove(fooDirectory));
+	}
+
+	/// <summary>
+	/// The repository root itself is still searched, so a solution at the root is found from below it.
+	/// </summary>
+	[TestMethod]
+	public void FindSolutionAboveStillSearchesTheRepositoryRoot()
+	{
+		_ = Directory.CreateDirectory(Path.Combine(workingDirectory, ".git"));
+		string solutionPath = Path.Combine(workingDirectory, "Sample.sln");
+		File.WriteAllText(solutionPath, string.Empty);
+		string nested = Path.Combine(workingDirectory, "Sample");
+		_ = Directory.CreateDirectory(nested);
+
+		Assert.AreEqual(Path.GetFullPath(solutionPath), CodeReviewCommand.FindSolutionAbove(nested));
+	}
+
+	/// <summary>
+	/// Membership is read from both solution formats, whichever separator the paths were written with,
+	/// including an <c>.slnx</c> project nested in a solution folder.
+	/// </summary>
+	/// <param name="solutionFileName">The solution's file name.</param>
+	/// <param name="content">The solution's content.</param>
+	/// <param name="expected">Whether it lists <c>src/Sample/Sample.csproj</c>.</param>
+	[TestMethod]
+	[DataRow("Sample.sln", "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"Sample\", \"src\\Sample\\Sample.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n", true)]
+	[DataRow("Sample.sln", "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"Sample\", \"src/Sample/Sample.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n", true)]
+	[DataRow("Sample.sln", "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"Other\", \"src\\Other\\Other.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n", false)]
+	[DataRow("Sample.sln", "Microsoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n", false)]
+	[DataRow("Sample.slnx", "<Solution>\n  <Folder Name=\"/src/\">\n    <Project Path=\"src\\Sample\\Sample.csproj\" />\n  </Folder>\n</Solution>\n", true)]
+	[DataRow("Sample.slnx", "<Solution>\n  <Project Path=\"src/Other/Other.csproj\" />\n</Solution>\n", false)]
+	[DataRow("Sample.slnx", "not xml", false)]
+	public void SolutionContainsProjectReadsBothFormats(string solutionFileName, string content, bool expected)
+	{
+		string solutionPath = Path.Combine(workingDirectory, solutionFileName);
+		File.WriteAllText(solutionPath, content);
+		string projectPath = Path.Combine(workingDirectory, "src", "Sample", "Sample.csproj");
+
+		Assert.AreEqual(expected, CodeReviewCommand.SolutionContainsProject(solutionPath, projectPath));
 	}
 }
