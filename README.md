@@ -44,6 +44,8 @@ key to a plain file.
 Set `OPENAI_API_KEY` to supply the key without a secret store or a terminal, for example from a repository secret in
 a GitHub Actions job. When it is set the tool uses it as-is: it does not read or write the secret store, does not
 prompt, and never persists the key. Leave it unset to fall back to the stored key and, failing that, the prompt.
+When there is no stored key and the console cannot prompt (a CI job, or piped or redirected stdin), the command exits
+with status 1 and an error naming `OPENAI_API_KEY`.
 
 ## Installation
 

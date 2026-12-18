@@ -544,4 +544,76 @@ public sealed class AuthTests
 
 		Assert.AreEqual(string.Empty, legacy.Read());
 	}
+
+	/// <summary>
+	/// With no key anywhere and a console that cannot prompt (CI, piped or redirected stdin), the
+	/// run must say how to supply a key rather than fail with the console library's own
+	/// "non-interactive mode" error, which never mentions <see cref="Auth.ApiKeyEnvironmentVariable"/>.
+	/// </summary>
+	[TestMethod]
+	public void EnsureHasApiKeyNamesTheEnvironmentVariableWhenTheConsoleCannotPrompt()
+	{
+		using CredentialCache cache = NewCache();
+		FakeLegacyApiKeyStore legacy = new(string.Empty);
+
+		IAnsiConsole original = AnsiConsole.Console;
+		try
+		{
+			using TestConsole console = new();
+			AnsiConsole.Console = console;
+
+			MissingApiKeyException exception =
+				Assert.ThrowsExactly<MissingApiKeyException>(() => Auth.EnsureHasApiKey(cache, legacy));
+
+			Assert.Contains(Auth.ApiKeyEnvironmentVariable, exception.Message);
+		}
+		finally
+		{
+			AnsiConsole.Console = original;
+		}
+
+		Assert.IsFalse(Auth.TryGetApiKey(cache, out _));
+	}
+
+	/// <summary>
+	/// A key in the environment still satisfies a non-interactive run on its own.
+	/// </summary>
+	[TestMethod]
+	public void EnsureHasApiKeyAcceptsTheEnvironmentVariableWhenTheConsoleCannotPrompt()
+	{
+		using CredentialCache cache = NewCache();
+		FakeLegacyApiKeyStore legacy = new(string.Empty);
+
+		IAnsiConsole original = AnsiConsole.Console;
+		try
+		{
+			using TestConsole console = new();
+			AnsiConsole.Console = console;
+
+			Auth.EnsureHasApiKey(cache, legacy, name => name == Auth.ApiKeyEnvironmentVariable ? "sk-env-key" : null);
+		}
+		finally
+		{
+			AnsiConsole.Console = original;
+		}
+
+		// Satisfied by the environment alone: nothing was prompted for or written to the store.
+		Assert.IsFalse(Auth.TryGetApiKey(cache, out _));
+	}
+
+	/// <summary>
+	/// The parameterless form carries the same guidance as the one <see cref="Auth"/> throws, and the
+	/// remaining standard constructor keeps its message and cause.
+	/// </summary>
+	[TestMethod]
+	public void MissingApiKeyExceptionConstructorsCarryTheirMessageAndCause()
+	{
+		Assert.AreEqual(Auth.MissingApiKeyMessage, new MissingApiKeyException().Message);
+
+		InvalidOperationException cause = new("prompt failed");
+		MissingApiKeyException wrapped = new("no key", cause);
+
+		Assert.AreEqual("no key", wrapped.Message);
+		Assert.AreSame(cause, wrapped.InnerException);
+	}
 }
