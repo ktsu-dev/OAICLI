@@ -736,7 +736,7 @@ public sealed class CodeReviewCommandTests
 	public void TestCommandTaskRequestSendsPathsRelativeToTheSolution()
 	{
 		// Arrange
-		File.WriteAllText(Path.Combine(workingDirectory, "Sample.sln"), TwoProjectSolution);
+		File.WriteAllText(Path.Combine(workingDirectory, "Sample.sln"), SampleAndLibSolution);
 		File.WriteAllText(Path.Combine(workingDirectory, ".editorconfig"), "root = true\r\n");
 		string projectDirectory = Path.Combine(workingDirectory, "Sample");
 		_ = Directory.CreateDirectory(projectDirectory);
