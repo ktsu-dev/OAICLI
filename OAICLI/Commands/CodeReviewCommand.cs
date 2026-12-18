@@ -11,7 +11,7 @@ using ktsu.Extensions;
 using Spectre.Console;
 using Spectre.Console.Cli;
 
-internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
+internal abstract partial class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 {
 	internal abstract Request TaskRequest { get; }
 
@@ -321,7 +321,7 @@ internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 	/// <param name="path">The directory or file to start the search from.</param>
 	/// <returns>The solution's full path, or an empty string when there is none.</returns>
 	internal static string FindSolutionAbove(string path) =>
-		FindFileAbove(path, directory => SolutionExtensions
+		FindFileAbove(path, stopAtRepositoryRoot: true, directory => SolutionExtensions
 			.Select(extension => Directory.GetFiles(directory, $"*{extension}")
 				.FirstOrDefault(file => Path.GetExtension(file).Equals(extension, StringComparison.OrdinalIgnoreCase)))
 			.FirstOrDefault(file => file is not null));
@@ -334,24 +334,32 @@ internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 	internal static bool IsSlnx(string solutionFilePath) =>
 		Path.GetExtension(solutionFilePath).Equals(".slnx", StringComparison.OrdinalIgnoreCase);
 
+	/// <summary>
+	/// Finds the nearest project at or above <paramref name="path"/>, without leaving the repository.
+	/// </summary>
+	/// <param name="path">The directory or file to start the search from.</param>
+	/// <returns>The project's full path, or an empty string when there is none.</returns>
 	internal static string FindCSProjAbove(string path) =>
-			FindFileAbove(path, "*.csproj");
+		FindFileAbove(path, stopAtRepositoryRoot: true, directory => Directory.GetFiles(directory, "*.csproj").FirstOrDefault());
 
 	internal static string[] FindCSCodeBelow(string path) =>
 			FindFilesBelow(path, "*.cs");
 
 	internal static string FindFileAbove(string path, string pattern) =>
-		FindFileAbove(path, directory => Directory.GetFiles(directory, pattern).FirstOrDefault());
+		FindFileAbove(path, stopAtRepositoryRoot: false, directory => Directory.GetFiles(directory, pattern).FirstOrDefault());
 
 	/// <summary>
 	/// Walks up from <paramref name="path"/> and returns the first file <paramref name="findIn"/>
 	/// picks out of a directory.
 	/// </summary>
 	/// <param name="path">The directory or file to start the search from.</param>
+	/// <param name="stopAtRepositoryRoot">Whether to stop after the first directory that holds a
+	/// <c>.git</c> folder or file, so a workspace solution or project above the repository is never
+	/// picked up.</param>
 	/// <param name="findIn">Picks a file from the given directory, or returns <see langword="null"/>
 	/// to move on to its parent.</param>
 	/// <returns>The file's full path, or an empty string when no directory had one.</returns>
-	private static string FindFileAbove(string path, Func<string, string?> findIn)
+	private static string FindFileAbove(string path, bool stopAtRepositoryRoot, Func<string, string?> findIn)
 	{
 		bool isFile = File.Exists(path);
 		string currentDir = isFile
@@ -374,10 +382,99 @@ internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 				return Path.GetFullPath(found);
 			}
 
+			if (stopAtRepositoryRoot && IsRepositoryRoot(currentDir))
+			{
+				break;
+			}
+
 			currentDir = Path.GetDirectoryName(currentDir) ?? string.Empty;
 		}
 
 		return string.Empty;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="directory"/> is the root of a Git working tree. A worktree or submodule
+	/// has a <c>.git</c> file rather than a folder, and is a root all the same.
+	/// </summary>
+	/// <param name="directory">The directory to check.</param>
+	/// <returns><see langword="true"/> when the directory holds <c>.git</c>.</returns>
+	internal static bool IsRepositoryRoot(string directory)
+	{
+		string gitPath = Path.Join(directory, ".git");
+		return Directory.Exists(gitPath) || File.Exists(gitPath);
+	}
+
+	/// <summary>
+	/// Matches a project entry of a classic <c>.sln</c> and captures the project's path, relative to
+	/// the solution: <c>Project("{type}") = "Name", "Name\Name.csproj", "{guid}"</c>.
+	/// </summary>
+	[GeneratedRegex(@"^\s*Project\(""[^""]*""\)\s*=\s*""[^""]*""\s*,\s*""(?<path>[^""]+)""", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+	private static partial Regex SlnProjectLine();
+
+	/// <summary>
+	/// Whether <paramref name="solutionFilePath"/> lists <paramref name="projectFilePath"/> among its
+	/// projects, in either solution format.
+	/// </summary>
+	/// <param name="solutionFilePath">The <c>.sln</c> or <c>.slnx</c> file.</param>
+	/// <param name="projectFilePath">The project to look for.</param>
+	/// <returns><see langword="true"/> when the solution references the project.</returns>
+	internal static bool SolutionContainsProject(string solutionFilePath, string projectFilePath)
+	{
+		string solutionDir = Path.GetDirectoryName(Path.GetFullPath(solutionFilePath)) ?? string.Empty;
+		string content = File.ReadAllText(solutionFilePath);
+		IEnumerable<string> relativePaths;
+		if (IsSlnx(solutionFilePath))
+		{
+			try
+			{
+				relativePaths = [.. XDocument.Parse(content).Descendants("Project")
+					.Select(project => (string?)project.Attribute("Path"))
+					.OfType<string>()];
+			}
+			catch (System.Xml.XmlException)
+			{
+				return false;
+			}
+		}
+		else
+		{
+			relativePaths = SlnProjectLine().Matches(content).Select(match => match.Groups["path"].Value);
+		}
+
+		// Solutions are written on Windows as often as not, so either separator may appear, and the
+		// comparison ignores case as Windows and macOS file systems do.
+		string target = Path.GetFullPath(projectFilePath);
+		return relativePaths.Any(relativePath =>
+			string.Equals(
+				Path.GetFullPath(Path.Join(solutionDir, relativePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))),
+				target,
+				StringComparison.OrdinalIgnoreCase));
+	}
+
+	/// <summary>
+	/// Finds the project and solution <c>test</c> works on, and refuses a solution that does not list
+	/// the project, before anything is gathered, sent or written.
+	/// </summary>
+	/// <param name="path">The directory or file to start the search from.</param>
+	/// <param name="solutionFilePath">The solution found.</param>
+	/// <param name="projectFilePath">The project found.</param>
+	/// <exception cref="InvalidOperationException">No project and solution were found, or the solution
+	/// does not reference the project.</exception>
+	internal static void FindTestProjectAndSolution(string path, out string solutionFilePath, out string projectFilePath)
+	{
+		if (!FindProjectAndSolutionFilePaths(path, out solutionFilePath, out projectFilePath))
+		{
+			throw new InvalidOperationException("Could not find project and solution files.");
+		}
+
+		// Everything below the solution's folder is sent, and the test project is added to the
+		// solution, so a workspace solution that merely sits above the project would leak unrelated
+		// code and edit a solution that has nothing to do with it.
+		if (!SolutionContainsProject(solutionFilePath, projectFilePath))
+		{
+			throw new InvalidOperationException($"{Path.GetFileNameWithoutExtension(projectFilePath)} is not in {Path.GetFileName(solutionFilePath)}.");
+		}
 	}
 
 	internal static string[] FindFilesBelow(string path, string pattern)
@@ -732,10 +829,7 @@ public class MyClassTests
 				Description = TestTaskDescription,
 			};
 
-			if (!FindProjectAndSolutionFilePaths(Directory.GetCurrentDirectory(), out string solutionFilePath, out string projectFilePath))
-			{
-				throw new InvalidOperationException("Could not find project and solution files.");
-			}
+			FindTestProjectAndSolution(Directory.GetCurrentDirectory(), out string solutionFilePath, out string projectFilePath);
 
 			// refuse before the request is sent, so a run from the wrong folder isn't billed
 			EnsureNotATestProject(projectFilePath);
@@ -828,10 +922,7 @@ public class MyClassTests
 	/// <param name="path">The directory or file to start the project and solution search from.</param>
 	internal static void ScaffoldTestProject(string path)
 	{
-		if (!FindProjectAndSolutionFilePaths(path, out string solutionFilePath, out string projectFilePath))
-		{
-			throw new InvalidOperationException("Could not find project and solution files.");
-		}
+		FindTestProjectAndSolution(path, out string solutionFilePath, out string projectFilePath);
 
 		EnsureNotATestProject(projectFilePath);
 
