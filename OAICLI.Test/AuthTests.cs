@@ -596,6 +596,9 @@ public sealed class AuthTests
 		{
 			AnsiConsole.Console = original;
 		}
+
+		// Satisfied by the environment alone: nothing was prompted for or written to the store.
+		Assert.IsFalse(Auth.TryGetApiKey(cache, out _));
 	}
 
 	/// <summary>
