@@ -722,6 +722,72 @@ public sealed class CodeReviewCommandTests
 	}
 
 	/// <summary>
+	/// The request <see cref="TestCommand"/> sends names every file relative to the solution, with
+	/// <c>/</c> separators, so the user's home directory layout never leaves the machine (#109).
+	/// </summary>
+	[TestMethod]
+	public void TestCommandTaskRequestSendsPathsRelativeToTheSolution()
+	{
+		// Arrange
+		File.WriteAllText(Path.Combine(workingDirectory, "Sample.sln"), TwoProjectSolution);
+		File.WriteAllText(Path.Combine(workingDirectory, ".editorconfig"), "root = true\r\n");
+		string projectDirectory = Path.Combine(workingDirectory, "Sample");
+		_ = Directory.CreateDirectory(projectDirectory);
+		File.WriteAllText(Path.Combine(projectDirectory, "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\r\n");
+		File.WriteAllText(Path.Combine(projectDirectory, "Class1.cs"), "namespace Sample;\r\n\r\npublic class Class1;\r\n");
+
+		// Act -- the request discovers from the current directory, so it has to be moved and put back
+		string originalDirectory = Directory.GetCurrentDirectory();
+		Request request;
+		try
+		{
+			Directory.SetCurrentDirectory(workingDirectory);
+			request = new TestCommand().TaskRequest;
+		}
+		finally
+		{
+			Directory.SetCurrentDirectory(originalDirectory);
+		}
+
+		// Assert
+		string[] paths = [.. request.Files.Select(file => file.FilePath).Order(StringComparer.Ordinal)];
+		Assert.AreEqual(".editorconfig|Sample/Class1.cs", string.Join('|', paths));
+		Assert.IsFalse(request.Files.Any(file => Path.IsPathRooted(file.FilePath)), "No file path in the request may be rooted.");
+	}
+
+	/// <summary>
+	/// The request <see cref="DocumentCommand"/> sends names every file relative to the project, with
+	/// <c>/</c> separators, so the user's home directory layout never leaves the machine (#109).
+	/// </summary>
+	[TestMethod]
+	public void DocumentCommandTaskRequestSendsPathsRelativeToTheProject()
+	{
+		// Arrange
+		string projectDirectory = Path.Combine(workingDirectory, "Solo");
+		string sourceDirectory = Path.Combine(projectDirectory, "Models");
+		_ = Directory.CreateDirectory(sourceDirectory);
+		File.WriteAllText(Path.Combine(projectDirectory, "Solo.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\r\n");
+		File.WriteAllText(Path.Combine(sourceDirectory, "Thing.cs"), "namespace Solo;\r\n\r\npublic class Thing;\r\n");
+
+		// Act -- the request discovers from the current directory, so it has to be moved and put back
+		string originalDirectory = Directory.GetCurrentDirectory();
+		Request request;
+		try
+		{
+			Directory.SetCurrentDirectory(projectDirectory);
+			request = new DocumentCommand().TaskRequest;
+		}
+		finally
+		{
+			Directory.SetCurrentDirectory(originalDirectory);
+		}
+
+		// Assert
+		Assert.AreEqual(1, request.Files.Count);
+		Assert.AreEqual("Models/Thing.cs", request.Files[0].FilePath);
+	}
+
+	/// <summary>
 	/// <see cref="DocumentCommand"/> only documents the files below the project, so a standalone
 	/// project with no solution anywhere above it must still produce a request for its sources.
 	/// </summary>

@@ -304,6 +304,17 @@ internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 	}
 
 	/// <summary>
+	/// Names a file the way a request sends it: relative to <paramref name="baseDirectory"/>, with
+	/// <c>/</c> separators, so the user's home directory layout never reaches the model and the request
+	/// is the same on every OS (#109).
+	/// </summary>
+	/// <param name="baseDirectory">The solution or project directory the request is about.</param>
+	/// <param name="filePath">The file's full path.</param>
+	/// <returns>The path to send.</returns>
+	internal static string RequestPath(string baseDirectory, string filePath) =>
+		Path.GetRelativePath(baseDirectory, filePath).Replace(Path.DirectorySeparatorChar, '/');
+
+	/// <summary>
 	/// The solution formats discovery recognises, in the order it prefers them when a directory holds
 	/// both.
 	/// </summary>
@@ -567,12 +578,13 @@ internal class DocumentCommand : CodeReviewCommand
 				throw new InvalidOperationException($"Could not find a .csproj at or above {currentDirectory}.");
 			}
 
+			string projectDirectory = Path.GetDirectoryName(projectFilePath) ?? string.Empty;
 			IEnumerable<string> filePaths = FindCSCodeBelow(projectFilePath);
 			foreach (string filePath in filePaths)
 			{
 				taskRequest.Files.Add(new FileDefinition()
 				{
-					FilePath = filePath,
+					FilePath = RequestPath(projectDirectory, filePath),
 					Purpose = "C# Code File",
 					Contents = File.ReadAllText(filePath),
 				});
@@ -740,12 +752,13 @@ public class MyClassTests
 			// refuse before the request is sent, so a run from the wrong folder isn't billed
 			EnsureNotATestProject(projectFilePath);
 
+			string solutionDirectory = Path.GetDirectoryName(solutionFilePath) ?? string.Empty;
 			IEnumerable<string> filePaths = FindCSCodeBelow(solutionFilePath);
 			foreach (string filePath in filePaths)
 			{
 				taskRequest.Files.Add(new FileDefinition()
 				{
-					FilePath = filePath,
+					FilePath = RequestPath(solutionDirectory, filePath),
 					Purpose = "C# Code File",
 					Contents = File.ReadAllText(filePath),
 				});
@@ -756,7 +769,7 @@ public class MyClassTests
 			{
 				taskRequest.Files.Add(new FileDefinition()
 				{
-					FilePath = editorConfigFilePath,
+					FilePath = RequestPath(solutionDirectory, editorConfigFilePath),
 					Purpose = "EditorConfig File",
 					Contents = File.ReadAllText(editorConfigFilePath),
 				});
