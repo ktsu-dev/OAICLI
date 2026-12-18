@@ -597,4 +597,20 @@ public sealed class AuthTests
 			AnsiConsole.Console = original;
 		}
 	}
+
+	/// <summary>
+	/// The parameterless form carries the same guidance as the one <see cref="Auth"/> throws, and the
+	/// remaining standard constructor keeps its message and cause.
+	/// </summary>
+	[TestMethod]
+	public void MissingApiKeyExceptionConstructorsCarryTheirMessageAndCause()
+	{
+		Assert.AreEqual(Auth.MissingApiKeyMessage, new MissingApiKeyException().Message);
+
+		InvalidOperationException cause = new("prompt failed");
+		MissingApiKeyException wrapped = new("no key", cause);
+
+		Assert.AreEqual("no key", wrapped.Message);
+		Assert.AreSame(cause, wrapped.InnerException);
+	}
 }
