@@ -238,4 +238,22 @@ public sealed class RequestFailureTests
 	{
 		_ = Assert.ThrowsExactly<ArgumentNullException>(() => CodeReviewCommand.SendRequest(null!));
 	}
+
+	/// <summary>
+	/// A run with no key and no way to prompt for one is a failure the caller has to see in the exit
+	/// code, with the message that says how to supply a key, and nothing may be applied.
+	/// </summary>
+	[TestMethod]
+	public void RunReportsAMissingKeyAndAppliesNothing()
+	{
+		bool applied = false;
+
+		int exitCode = CodeReviewCommand.Run(
+			() => throw new MissingApiKeyException(Auth.MissingApiKeyMessage),
+			() => applied = true);
+
+		Assert.AreEqual(CodeReviewCommand.RequestFailedExitCode, exitCode);
+		Assert.IsFalse(applied);
+		Assert.Contains(Auth.ApiKeyEnvironmentVariable, Auth.MissingApiKeyMessage);
+	}
 }

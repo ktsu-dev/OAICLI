@@ -151,6 +151,10 @@ internal abstract class CodeReviewCommand : Command<CodeReviewCommand.Settings>
 		{
 			return ReportFailure(Describe(ex));
 		}
+		catch (MissingApiKeyException ex)
+		{
+			return ReportFailure(ex.Message);
+		}
 	}
 
 	/// <summary>

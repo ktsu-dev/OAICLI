@@ -51,6 +51,14 @@ internal static class Auth
 		"or set the " + ApiKeyEnvironmentVariable + " environment variable for this run (it is used as-is and never stored). " +
 		"OAICLI will not fall back to writing the key to a plain file.";
 
+	/// <summary>
+	/// What a run with no key, and no console to prompt on, is told.
+	/// </summary>
+	internal const string MissingApiKeyMessage =
+		"No OpenAI API key is available, and this console cannot prompt for one because its input is not interactive " +
+		"(a CI job, or piped or redirected stdin). Set the " + ApiKeyEnvironmentVariable + " environment variable for this run " +
+		"(it is used as-is and never stored), or run OAICLI once in a terminal to save a key to the secret store.";
+
 	private static readonly Lazy<CredentialCache> LazyDefaultCache =
 		new(() => new CredentialCache(CreateDefaultStore()));
 
@@ -75,6 +83,7 @@ internal static class Auth
 	/// this on its own, without touching the secret store. Otherwise a key left in the legacy
 	/// plaintext file is migrated, and the user is prompted when there is still none.
 	/// </summary>
+	/// <exception cref="MissingApiKeyException">There is still no key and the console cannot prompt.</exception>
 	internal static void EnsureHasApiKey() =>
 		EnsureHasApiKey(() => DefaultCache, new AppDataLegacyApiKeyStore(), Environment.GetEnvironmentVariable);
 
@@ -104,6 +113,11 @@ internal static class Auth
 
 		while (!TryGetApiKey(cache, out _))
 		{
+			if (!AnsiConsole.Profile.Capabilities.Interactive)
+			{
+				throw new MissingApiKeyException(MissingApiKeyMessage);
+			}
+
 			TextPrompt<string> textPrompt = new TextPrompt<string>("Supply your OpenAI api key:").Secret();
 			string entered = AnsiConsole.Prompt(textPrompt).Trim();
 			if (entered.Length > 0)
