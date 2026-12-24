@@ -1077,7 +1077,9 @@ public class MyClassTests
 	/// <remarks>
 	/// The first framework the project declares, so the reference resolves. A <c>netstandard</c>
 	/// library cannot host a test run, and a project that inherits its frameworks from an SDK declares
-	/// none; both get the framework this tool is running on, which the machine is known to have. A
+	/// none; both get the framework this tool is running on, which the machine is known to have. So
+	/// does a framework given as an MSBuild property such as <c>$(LibraryTargetFrameworks)</c>, which
+	/// this raw read can't evaluate, and a framework inside an XML comment is not declared at all. A
 	/// .NET (Core) framework is preferred over a .NET Framework one wherever it appears in the list,
 	/// because a .NET Framework test project compiles as C# 7.3 by default. A .NET (Core) framework
 	/// below <c>net8.0</c> gives way to a newer one the project declares, or is raised to
@@ -1087,8 +1089,9 @@ public class MyClassTests
 	/// <returns>A target framework moniker.</returns>
 	internal static string TestTargetFramework(string projectContent)
 	{
-		string[] declared = [.. TargetFrameworkPattern().Matches(projectContent)
+		string[] declared = [.. TargetFrameworkPattern().Matches(XmlCommentPattern().Replace(projectContent, string.Empty))
 			.SelectMany(match => match.Groups["frameworks"].Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			.Where(framework => !framework.Contains("$(", StringComparison.Ordinal))
 			.Where(framework => !framework.StartsWith("netstandard", StringComparison.OrdinalIgnoreCase))];
 
 		if (declared.Length == 0)
@@ -1216,4 +1219,7 @@ public class MyClassTests
 
 	[GeneratedRegex(@"<TargetFrameworks?>(?<frameworks>[^<]*)</TargetFrameworks?>")]
 	private static partial Regex TargetFrameworkPattern();
+
+	[GeneratedRegex(@"<!--.*?-->", RegexOptions.Singleline)]
+	private static partial Regex XmlCommentPattern();
 }
