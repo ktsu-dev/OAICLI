@@ -218,6 +218,17 @@ internal static class Auth
 	}
 
 	/// <summary>
+	/// How long a request waits for the API's reply before giving up.
+	/// </summary>
+	/// <remarks>
+	/// A request is one non-streaming call whose reply can be a whole test class or every documented
+	/// file in a project, up to the model's output limit. That takes minutes to generate, far past
+	/// <see cref="HttpClient"/>'s default of 100 seconds, and a client that gives up first still pays
+	/// for the reply it throws away.
+	/// </remarks>
+	internal static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(10);
+
+	/// <summary>
 	/// Builds an <see cref="HttpClient"/> carrying the key as a bearer token: the one in
 	/// <see cref="ApiKeyEnvironmentVariable"/> when it is set, otherwise the stored one.
 	/// </summary>
@@ -243,7 +254,7 @@ internal static class Auth
 				$"No OpenAI API key is stored. Call {nameof(EnsureHasApiKey)} before building a client.");
 		}
 
-		HttpClient client = new();
+		HttpClient client = new() { Timeout = RequestTimeout };
 		client.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
 		return client;
 	}

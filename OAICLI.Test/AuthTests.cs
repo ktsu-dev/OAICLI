@@ -175,6 +175,22 @@ public sealed class AuthTests
 	}
 
 	/// <summary>
+	/// A whole test class or a documented project takes minutes to generate, so the client waits
+	/// longer for it than <see cref="HttpClient"/>'s default 100 seconds (#93).
+	/// </summary>
+	[TestMethod]
+	public void GetClientWaitsLongerThanTheHttpClientDefaultForAReply()
+	{
+		using CredentialCache cache = NewCache();
+		Auth.StoreApiKey(cache, "sk-stored-key");
+
+		using HttpClient client = Auth.GetClient(cache);
+
+		Assert.AreEqual(Auth.RequestTimeout, client.Timeout);
+		Assert.IsTrue(client.Timeout > TimeSpan.FromSeconds(100), $"Timeout was {client.Timeout}.");
+	}
+
+	/// <summary>
 	/// A CI job supplies the key through <c>OPENAI_API_KEY</c> on a machine with no secret store. The
 	/// variable is enough on its own: the client carries it, and the store, which throws on any
 	/// access, is never touched, so nothing is read from or written to it.
