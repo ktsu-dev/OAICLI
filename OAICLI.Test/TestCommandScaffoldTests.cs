@@ -191,6 +191,11 @@ public sealed class TestCommandScaffoldTests
 	[DataRow("<TargetFrameworks>net472;netstandard2.0;net9.0</TargetFrameworks>", "net9.0", DisplayName = "Prefers .NET past netstandard")]
 	[DataRow("<TargetFrameworks>net48;net6.0</TargetFrameworks>", "net8.0", DisplayName = "Raises an old .NET rather than falling back to .NET Framework")]
 	[DataRow("<TargetFrameworks>net48;net472</TargetFrameworks>", "net48", DisplayName = "Only .NET Framework keeps the first")]
+	[DataRow("<TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>", "", DisplayName = "An MSBuild property is not copied (#85)")]
+	[DataRow("<TargetFramework>$(TargetFrameworkVersion)</TargetFramework>", "", DisplayName = "A single-framework MSBuild property is not copied (#85)")]
+	[DataRow("<TargetFrameworks>$(ExtraFrameworks);net9.0</TargetFrameworks>", "net9.0", DisplayName = "A literal framework beside a property is kept (#85)")]
+	[DataRow("<!-- <TargetFramework>net10.0</TargetFramework> -->\n<TargetFramework>net9.0</TargetFramework>", "net9.0", DisplayName = "A commented-out framework is ignored (#85)")]
+	[DataRow("<!--\n<TargetFramework>net9.0</TargetFramework>\n-->", "", DisplayName = "A framework in a multi-line comment is ignored (#85)")]
 	public void TestTargetFrameworkFollowsTheProjectUnderTest(string projectContent, string expected)
 	{
 		string running = $"net{Environment.Version.Major}.0";
