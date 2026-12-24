@@ -218,6 +218,19 @@ public sealed class RequestFailureTests
 	}
 
 	/// <summary>
+	/// A timeout names the limit it hit, so the person running the command can tell OAICLI giving up
+	/// from the API failing (#93).
+	/// </summary>
+	[TestMethod]
+	public void ATimeoutNamesTheLimitItHit()
+	{
+		string message = CodeReviewCommand.Describe(
+			new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
+
+		StringAssert.Contains(message, "timed out after 10 minutes");
+	}
+
+	/// <summary>
 	/// Failures that are not the request's own — a bug in building it, say — must still surface as
 	/// exceptions rather than being flattened into an exit code that hides them.
 	/// </summary>
