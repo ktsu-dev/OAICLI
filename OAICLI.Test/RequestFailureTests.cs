@@ -269,4 +269,21 @@ public sealed class RequestFailureTests
 		Assert.IsFalse(applied);
 		Assert.Contains(Auth.ApiKeyEnvironmentVariable, Auth.MissingApiKeyMessage);
 	}
+
+	/// <summary>
+	/// A machine with no usable secret store ends the run with the explanation and the failure exit
+	/// code, rather than an unhandled exception, and nothing is applied.
+	/// </summary>
+	[TestMethod]
+	public void NoSecretStoreFailsTheRunWithoutApplyingAnything()
+	{
+		bool applied = false;
+
+		int exitCode = CodeReviewCommand.Run(
+			() => throw new ktsu.CredentialCache.Storage.CredentialStoreException("no secret store"),
+			() => applied = true);
+
+		Assert.AreEqual(CodeReviewCommand.RequestFailedExitCode, exitCode);
+		Assert.IsFalse(applied);
+	}
 }

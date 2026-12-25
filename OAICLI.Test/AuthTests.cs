@@ -351,6 +351,62 @@ public sealed class AuthTests
 		Assert.IsFalse(Auth.IsMissingSecretStore(new TypeInitializationException("Schema", new InvalidOperationException())));
 		Assert.IsFalse(Auth.IsMissingSecretStore(new TypeInitializationException("Schema", null)));
 		Assert.IsFalse(Auth.IsMissingSecretStore(new InvalidOperationException()));
+		Assert.IsTrue(Auth.IsMissingSecretStore(new CredentialStoreException("lookup failed")));
+		Assert.IsTrue(Auth.IsMissingSecretStore(new CredentialStoreException("load failed", new DllNotFoundException())));
+	}
+
+	/// <summary>
+	/// Current CredentialCache wraps a missing libsecret in a <see cref="CredentialStoreException"/>
+	/// rather than a <see cref="TypeInitializationException"/>, so that wrapper is looked through too.
+	/// </summary>
+	[TestMethod]
+	public void ReadingWithoutASecretStoreRecognisesAMissingLibraryWrappedByTheStore()
+	{
+		using CredentialCache cache = new(new UnavailableCredentialStore(
+			() => new CredentialStoreException("libsecret could not be loaded", new DllNotFoundException("libsecret-1.so.0"))));
+
+		CredentialStoreException exception =
+			Assert.ThrowsExactly<CredentialStoreException>(() => Auth.TryGetApiKey(cache, out _));
+
+		Assert.Contains(Auth.ApiKeyEnvironmentVariable, exception.Message, StringComparison.Ordinal);
+		Assert.IsInstanceOfType<CredentialStoreException>(exception.InnerException);
+	}
+
+	/// <summary>
+	/// libsecret installed with no Secret Service or D-Bus session running, the usual state over SSH,
+	/// in a container or on a CI runner, makes the store's own lookup fail. That is a machine with no
+	/// usable secret store, and the store's detail is kept in the message.
+	/// </summary>
+	[TestMethod]
+	public void ReadingWhenTheStoresLookupFailsNamesTheEnvironmentVariableAndKeepsTheDetail()
+	{
+		const string Detail = "secret_password_lookup_sync failed: Cannot autolaunch D-Bus without X11 $DISPLAY";
+		using CredentialCache cache = new(new UnavailableCredentialStore(() => new CredentialStoreException(Detail)));
+
+		CredentialStoreException exception =
+			Assert.ThrowsExactly<CredentialStoreException>(() => Auth.TryGetApiKey(cache, out _));
+
+		Assert.Contains(Auth.ApiKeyEnvironmentVariable, exception.Message, StringComparison.Ordinal);
+		Assert.Contains(Detail, exception.Message, StringComparison.Ordinal);
+		Assert.IsInstanceOfType<CredentialStoreException>(exception.InnerException);
+	}
+
+	/// <summary>
+	/// A failure already reported as a missing secret store is passed on as it is, not wrapped again.
+	/// </summary>
+	[TestMethod]
+	public void AFailureAlreadyReportedAsNoSecretStoreIsNotWrappedAgain()
+	{
+		using CredentialCache unavailable = new(new UnavailableCredentialStore());
+		CredentialStoreException reported =
+			Assert.ThrowsExactly<CredentialStoreException>(() => Auth.TryGetApiKey(unavailable, out _));
+
+		using CredentialCache cache = new(new UnavailableCredentialStore(() => reported));
+
+		CredentialStoreException exception =
+			Assert.ThrowsExactly<CredentialStoreException>(() => Auth.TryGetApiKey(cache, out _));
+
+		Assert.AreSame(reported, exception);
 	}
 
 	/// <summary>
