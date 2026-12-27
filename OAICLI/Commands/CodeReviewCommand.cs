@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using ktsu.CredentialCache.Storage;
 using ktsu.Extensions;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -153,6 +154,11 @@ internal abstract partial class CodeReviewCommand : Command<CodeReviewCommand.Se
 		}
 		catch (MissingApiKeyException ex)
 		{
+			return ReportFailure(ex.Message);
+		}
+		catch (CredentialStoreException ex)
+		{
+			// No usable secret store, already explained in terms of OPENAI_API_KEY by Auth
 			return ReportFailure(ex.Message);
 		}
 	}

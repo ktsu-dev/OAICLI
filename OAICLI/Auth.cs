@@ -187,9 +187,9 @@ internal static class Auth
 				return false;
 			}
 		}
-		catch (Exception ex) when (IsMissingSecretStore(ex))
+		catch (Exception ex) when (IsMissingSecretStore(ex) && !IsReportedAsNoSecretStore(ex))
 		{
-			throw new CredentialStoreException(NoSecretStoreMessage, ex);
+			throw NoSecretStore(ex);
 		}
 
 		apiKey = credential is CredentialWithToken token ? token.Token.ToString() : string.Empty;
@@ -211,9 +211,9 @@ internal static class Auth
 		{
 			cache.AddOrReplace(OpenAiPersona, credential);
 		}
-		catch (Exception ex) when (IsMissingSecretStore(ex))
+		catch (Exception ex) when (IsMissingSecretStore(ex) && !IsReportedAsNoSecretStore(ex))
 		{
-			throw new CredentialStoreException(NoSecretStoreMessage, ex);
+			throw NoSecretStore(ex);
 		}
 	}
 
@@ -265,20 +265,56 @@ internal static class Auth
 		{
 			return CredentialStoreFactory.CreateDefault(CredentialServiceName);
 		}
-		catch (Exception ex) when (IsMissingSecretStore(ex))
+		catch (Exception ex) when (IsMissingSecretStore(ex) && !IsReportedAsNoSecretStore(ex))
 		{
-			throw new CredentialStoreException(NoSecretStoreMessage, ex);
+			throw NoSecretStore(ex);
 		}
 	}
 
 	/// <summary>
 	/// Recognises the ways a machine without a secret store makes itself known: the factory refusing
-	/// the platform outright, or the native library failing to resolve on first use. A library call
-	/// made from a static initializer surfaces wrapped in a <see cref="TypeInitializationException"/>,
-	/// which is how the Linux store reports a missing libsecret, so the wrapper is looked through.
+	/// the platform outright, the native library failing to resolve on first use, or the store failing
+	/// its own lookup. A library call made from a static initializer surfaces wrapped in a
+	/// <see cref="TypeInitializationException"/>, which is how older CredentialCache versions report a
+	/// missing libsecret, so the wrapper is looked through.
 	/// </summary>
+	/// <remarks>
+	/// The Linux store throws <see cref="CredentialStoreException"/> for every libsecret or D-Bus failure,
+	/// most often libsecret installed with no Secret Service or D-Bus session running, as over SSH, in a
+	/// container or on a CI runner. That machine has no usable secret store either, and the way out is
+	/// the same <see cref="ApiKeyEnvironmentVariable"/>. Newer CredentialCache versions also report a
+	/// missing libsecret that way, as a <see cref="CredentialStoreException"/> around the
+	/// <see cref="DllNotFoundException"/>.
+	/// </remarks>
 	internal static bool IsMissingSecretStore(Exception exception) =>
 		exception is TypeInitializationException { InnerException: { } inner }
 			? IsMissingSecretStore(inner)
-			: exception is PlatformNotSupportedException or DllNotFoundException or EntryPointNotFoundException;
+			: exception is PlatformNotSupportedException or DllNotFoundException or EntryPointNotFoundException or CredentialStoreException;
+
+	/// <summary>
+	/// Whether <paramref name="exception"/> is already the explanation <see cref="NoSecretStore"/> gives,
+	/// which is passed on as it is rather than wrapped in a second copy of itself.
+	/// </summary>
+	private static bool IsReportedAsNoSecretStore(Exception exception) =>
+		exception is CredentialStoreException && exception.Message.StartsWith(NoSecretStoreMessage, StringComparison.Ordinal);
+
+	/// <summary>
+	/// Explains that this machine has no usable secret store, adding what the store itself reported, so
+	/// a failure such as "Cannot autolaunch D-Bus without X11 $DISPLAY" is still shown.
+	/// </summary>
+	private static CredentialStoreException NoSecretStore(Exception exception)
+	{
+		Exception innermost = exception;
+		while (innermost.InnerException is { } inner)
+		{
+			innermost = inner;
+		}
+
+		string detail = innermost.Message.Trim();
+		string message = detail.Length == 0
+			? NoSecretStoreMessage
+			: $"{NoSecretStoreMessage} The secret store reported: {detail}";
+
+		return new CredentialStoreException(message, exception);
+	}
 }
